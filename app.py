@@ -69,7 +69,20 @@ else:
 
     email_usuario = st.user.get("email", "").strip().lower()
 
-if email_usuario not in USUARIOS_AUTORIZADOS:
+def _acesso_temporario_hml(email):
+    """Autoriza somente a conta definida nos Secrets da HML."""
+    if email_dev or not email:
+        return False
+
+    try:
+        hml = st.secrets.get("hml", {})
+    except FileNotFoundError:
+        return False
+    email_temporario = hml.get("email_temporario", "")
+    return isinstance(email_temporario, str) and email == email_temporario.strip().lower()
+
+
+if email_usuario not in USUARIOS_AUTORIZADOS and not _acesso_temporario_hml(email_usuario):
     st.error("Sua conta Google não está autorizada a acessar este sistema.")
 
     if st.button("Sair da conta Google"):
