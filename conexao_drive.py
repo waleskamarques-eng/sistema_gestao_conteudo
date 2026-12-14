@@ -1,9 +1,12 @@
+import json
+import logging
 from datetime import datetime, timezone
 from io import BytesIO
 from urllib.parse import quote
 
 import pandas as pd
 import streamlit as st
+from google.auth.exceptions import RefreshError
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
@@ -11,6 +14,14 @@ from googleapiclient.http import MediaInMemoryUpload, MediaIoBaseDownload
 
 PREFIXO_CSV_DRIVE = "drive:"
 LIMITE_CSV_DRIVE = 5 * 1024 * 1024
+_LOG = logging.getLogger(__name__)
+_MOTIVOS_LIMITE = {
+    "dailyLimitExceeded",
+    "rateLimitExceeded",
+    "storageQuotaExceeded",
+    "userRateLimitExceeded",
+    "quotaExceeded",
+}
 
 
 class TokenDriveIndisponivel(RuntimeError):
@@ -19,6 +30,10 @@ class TokenDriveIndisponivel(RuntimeError):
 
 class ErroCSVDrive(ValueError):
     """Falha que pode ser exibida sem mostrar detalhes da API."""
+
+
+class ReautenticacaoDrive(ErroCSVDrive):
+    """A operação exige um novo login Google."""
 
 
 class _BufferCSV(BytesIO):
@@ -37,14 +52,40 @@ def _eh_csv(arquivo):
     )
 
 
-def _erro_consulta_drive(erro):
-    if isinstance(erro, TokenDriveIndisponivel) or (
-        isinstance(erro, HttpError) and erro.resp.status == 401
-    ):
-        return ErroCSVDrive("Entre novamente com o Google para consultar CSVs do Drive.")
-    if isinstance(erro, HttpError) and erro.resp.status in (403, 404):
-        return ErroCSVDrive("O arquivo ou a lista do Drive está indisponível para esta conta.")
-    return ErroCSVDrive("Não foi possível consultar o Google Drive. Tente novamente.")
+def _erro_drive(operacao, erro):
+    status = erro.resp.status if isinstance(erro, HttpError) else None
+    if isinstance(erro, (TokenDriveIndisponivel, RefreshError)) or status == 401:
+        categoria = "autorizacao"
+        falha = ReautenticacaoDrive("Entre novamente com o Google para usar o Drive.")
+    elif status == 429 or (status == 403 and _limite_drive(erro)):
+        categoria = "limite"
+        falha = ErroCSVDrive("O Google Drive atingiu um limite de uso ou armazenamento.")
+    elif status in (403, 404):
+        categoria = "permissao" if status == 403 else "arquivo_indisponivel"
+        falha = ErroCSVDrive(
+            "O recurso do Drive está indisponível para esta conta. Confira a autorização e o acesso."
+        )
+    else:
+        categoria = "indisponibilidade" if isinstance(erro, OSError) or (
+            status is not None and 500 <= status < 600
+        ) else "falha"
+        mensagem = "Não foi possível consultar o Google Drive. Tente novamente."
+        if operacao == "enviar":
+            mensagem = "Não foi possível confirmar o envio. Confira Meu Drive antes de tentar novamente."
+        falha = ErroCSVDrive(mensagem)
+    _LOG.warning(
+        "Falha no Drive: operacao=%s categoria=%s excecao=%s status=%s",
+        operacao, categoria, type(erro).__name__, status,
+    )
+    return falha
+
+
+def _limite_drive(erro):
+    try:
+        detalhes = json.loads(erro.content)["error"]["errors"]
+        return any(detalhe["reason"] in _MOTIVOS_LIMITE for detalhe in detalhes)
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def listar_csvs_drive():
@@ -68,7 +109,7 @@ def listar_csvs_drive():
             if not pagina:
                 return dict(sorted(arquivos_csv.items(), key=lambda item: item[1].casefold()))
     except Exception as erro:
-        raise _erro_consulta_drive(erro) from None
+        raise _erro_drive("listar", erro) from None
 
 
 def ler_csv_drive(referencia):
@@ -104,7 +145,7 @@ def ler_csv_drive(referencia):
     except (UnicodeError, pd.errors.ParserError, pd.errors.EmptyDataError):
         raise ErroCSVDrive("O arquivo do Drive não é um CSV UTF-8 legível.") from None
     except Exception as erro:
-        raise _erro_consulta_drive(erro) from None
+        raise _erro_drive("ler", erro) from None
     return arquivo["name"], dados
 
 
@@ -142,14 +183,16 @@ def testar_conexao_drive():
 
 def enviar_csv_drive(csv: bytes) -> str:
     """Cria um CSV na raiz de Meu Drive e retorna o link do arquivo."""
-    servico = conectar_drive()
-    data_hora = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%S-%fZ")
-    arquivo = servico.files().create(
-        body={"name": f"conteudos_aprovados_{data_hora}.csv"},
-        media_body=MediaInMemoryUpload(csv, mimetype="text/csv"),
-        fields="id,webViewLink",
-    ).execute()
-
-    return arquivo.get("webViewLink") or (
-        f"https://drive.google.com/open?id={quote(arquivo['id'], safe='')}"
-    )
+    try:
+        servico = conectar_drive()
+        data_hora = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%S-%fZ")
+        arquivo = servico.files().create(
+            body={"name": f"conteudos_aprovados_{data_hora}.csv"},
+            media_body=MediaInMemoryUpload(csv, mimetype="text/csv"),
+            fields="id,webViewLink",
+        ).execute()
+        return arquivo.get("webViewLink") or (
+            f"https://drive.google.com/open?id={quote(arquivo['id'], safe='')}"
+        )
+    except Exception as erro:
+        raise _erro_drive("enviar", erro) from None

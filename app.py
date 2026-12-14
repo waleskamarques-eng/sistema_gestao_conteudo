@@ -1,12 +1,11 @@
 
 import pandas as pd
 import streamlit as st
-from googleapiclient.errors import HttpError
 
 from conexao_drive import (
     PREFIXO_CSV_DRIVE,
     ErroCSVDrive,
-    TokenDriveIndisponivel,
+    ReautenticacaoDrive,
     enviar_csv_drive,
     ler_csv_drive,
     listar_csvs_drive,
@@ -91,13 +90,19 @@ if email_usuario not in USUARIOS_AUTORIZADOS and not _acesso_temporario_hml(emai
     st.stop()
 
 
+def _mostrar_falha_drive(erro, exibir):
+    if isinstance(erro, ReautenticacaoDrive):
+        st.session_state["reautenticar_drive"] = True
+    exibir(str(erro))
+
+
 def _opcoes_csv_drive():
     if email_dev or not st.user.tokens.get("access"):
         return {}
     try:
         return listar_csvs_drive()
     except ErroCSVDrive as erro:
-        st.warning(str(erro))
+        _mostrar_falha_drive(erro, st.warning)
         return {}
 
 
@@ -108,7 +113,7 @@ def _mostrar_csv_drive(referencia):
     try:
         nome, dados = ler_csv_drive(referencia)
     except ErroCSVDrive as erro:
-        st.warning(str(erro))
+        _mostrar_falha_drive(erro, st.warning)
         return
     st.text(f"CSV do Drive: {nome}")
     st.write(f"Total de registros: {len(dados)}")
@@ -350,6 +355,8 @@ elif pagina == "Conteúdos":
                 )
                 st.rerun()
 
+            except ErroCSVDrive as erro:
+                _mostrar_falha_drive(erro, st.error)
             except Exception as erro:
                 st.error(str(erro))
 
@@ -573,6 +580,8 @@ elif pagina == "Conteúdos":
 
                     st.rerun()
 
+                except ErroCSVDrive as erro:
+                    _mostrar_falha_drive(erro, st.error)
                 except ValueError as erro:
                     st.error(str(erro))
 
@@ -884,17 +893,10 @@ elif pagina == "Exportação CSV":
                 try:
                     link = enviar_csv_drive(csv)
                     st.session_state["resultado_envio_drive"] = ("sucesso", link)
-                except TokenDriveIndisponivel:
-                    st.session_state["resultado_envio_drive"] = (
-                        "erro", "Entre novamente com o Google para enviar o CSV."
-                    )
-                except Exception as erro:
-                    mensagem = (
-                        "Não foi possível confirmar o envio. Confira Meu Drive antes de tentar novamente."
-                    )
-                    if isinstance(erro, HttpError) and erro.resp.status in (401, 403):
-                        mensagem = "Confira a autorização do Google Drive e entre novamente com o Google."
-                    st.session_state["resultado_envio_drive"] = ("erro", mensagem)
+                except ErroCSVDrive as erro:
+                    if isinstance(erro, ReautenticacaoDrive):
+                        st.session_state["reautenticar_drive"] = True
+                    st.session_state["resultado_envio_drive"] = ("erro", str(erro))
                 st.rerun()
 
             resultado = st.session_state.pop("resultado_envio_drive", None)
@@ -910,3 +912,8 @@ elif pagina == "Exportação CSV":
         st.info(
             "Nenhum conteúdo aprovado disponível para exportação."
         )
+
+if not email_dev and st.session_state.get("reautenticar_drive"):
+    st.sidebar.button(
+        "Entrar novamente com o Google", key="reautenticar_google_drive", on_click=st.logout
+    )
