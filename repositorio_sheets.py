@@ -17,6 +17,19 @@ COLUNAS = [
 ]
 
 
+def referencias_csv_por_projeto(conteudos):
+    """Agrupa referências por projeto sem modificar os registros."""
+    referencias_por_projeto = {}
+    for conteudo in conteudos:
+        id_projeto = conteudo.get("id_projeto")
+        projeto = "" if id_projeto is None else str(id_projeto).strip()
+        if projeto:
+            referencias = referencias_por_projeto.setdefault(projeto, set())
+            valor = str(conteudo.get("csv_associado") or "")
+            referencias.update(nome.strip() for nome in valor.split(";") if nome.strip())
+    return referencias_por_projeto
+
+
 def listar_conteudos():
     """Consulta os conteúdos cadastrados no Google Sheets."""
     aba = conectar_planilha()

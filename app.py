@@ -19,6 +19,7 @@ from importador_json import (
 )
 from repositorio_sheets import (
     listar_conteudos,
+    referencias_csv_por_projeto,
     cadastrar_conteudo,
     atualizar_conteudo,
 )
@@ -604,7 +605,15 @@ elif pagina == "Indicadores":
     try:
         arquivos = listar_csvs()
         csvs_drive = _opcoes_csv_drive()
-        arquivos += list(csvs_drive)
+        arquivos = list(dict.fromkeys([*arquivos, *csvs_drive]))
+        referencias = referencias_csv_por_projeto(conteudos)
+        projeto = st.selectbox(
+            "Projeto (opcional)", sorted(referencias), index=None,
+            placeholder="Todos os arquivos",
+            key=f"projeto_indicadores_{email_usuario}",
+        )
+        if projeto is not None:
+            arquivos = [arquivo for arquivo in arquivos if arquivo in referencias[projeto]]
         if arquivos:
             arquivo_selecionado = st.selectbox(
                 "Selecione um arquivo CSV:",
