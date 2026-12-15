@@ -2,6 +2,8 @@
 import pandas as pd
 import streamlit as st
 
+from contexto_projeto import cadastrar_indicadores, selecionar_contexto
+
 from leitor_csv import listar_csvs, ler_csv
 from importador_json import (
     importar_json,
@@ -10,6 +12,9 @@ from importador_json import (
     validar_conteudos_para_gravacao,
 )
 from repositorio_sheets import (
+    COLUNA_PLANILHA,
+    COLUNAS,
+    conteudos_da_planilha,
     listar_conteudos,
     referencias_csv_por_projeto,
     cadastrar_conteudo,
@@ -60,8 +65,8 @@ pagina = st.sidebar.radio(
     "Navegação",
     [
         "Início",
-        "Conteúdos",
         "Indicadores",
+        "Conteúdos",
         "Importação JSON",
         "Revisões",
         "Exportação CSV",
@@ -74,16 +79,27 @@ if "mensagem_sucesso" in st.session_state:
     st.toast(mensagem, icon="✅")
 
 try:
-    conteudos = listar_conteudos()
+    contexto = selecionar_contexto()
+    registros = listar_conteudos(contexto is not None)
+    conteudos = registros
 except Exception as erro:
     st.error(
         f"Não foi possível acessar o Google Sheets: {erro}"
     )
     st.stop()
 
+if contexto is not None:
+    projeto, planilha = contexto
+    conteudos = conteudos_da_planilha(conteudos, projeto, planilha)
+    if pagina not in ("Início", "Indicadores") and planilha is None:
+        st.info("Selecione um projeto e uma planilha em Indicadores.")
+        st.stop()
+sufixo_contexto = f"_{planilha[COLUNA_PLANILHA]}" if contexto is not None and planilha else ""
 
 if pagina == "Início":
     st.subheader("Visão geral")
+    if contexto is not None:
+        st.info("Crie ou selecione um projeto na barra lateral e cadastre sua planilha em Indicadores.")
     st.write(
         "Acompanhe o andamento dos conteúdos editoriais do projeto, "
         "desde o cadastro até a aprovação."
@@ -131,10 +147,11 @@ if pagina == "Início":
 elif pagina == "Conteúdos":
     st.subheader("Cadastro de conteúdos")
 
-    with st.form("cadastro", clear_on_submit=True):
+    with st.form(f"cadastro{sufixo_contexto}", clear_on_submit=True):
         id_projeto = st.text_input(
             "ID do projeto",
-            value="PRIMEIRA-INFANCIA",
+            value=projeto if contexto is not None else "PRIMEIRA-INFANCIA",
+            disabled=contexto is not None,
         )
 
         id_conteudo = st.text_input(
@@ -157,10 +174,13 @@ elif pagina == "Conteúdos":
         )
 
         opcoes_csv_cadastro = [""] + listar_csvs()
+        if contexto is not None:
+            opcoes_csv_cadastro = [planilha["referencia_fonte"]]
 
         csv_associado = st.selectbox(
             "CSV associado (opcional)",
             options=opcoes_csv_cadastro,
+            disabled=contexto is not None,
             format_func=lambda nome: (
                 "Nenhum CSV associado" if nome == "" else nome
             ),
@@ -185,6 +205,9 @@ elif pagina == "Conteúdos":
             "csv_associado": csv_associado.strip(),
             "fonte_texto": fonte_texto.strip(),
         }
+        if contexto is not None:
+            dados["id_projeto"] = projeto
+            dados[COLUNA_PLANILHA] = planilha[COLUNA_PLANILHA]
 
         if not all(
             [
@@ -346,6 +369,7 @@ elif pagina == "Conteúdos":
                 "Editar CSV associado",
                 options=opcoes_csv,
                 index=opcoes_csv.index(csv_atual),
+                disabled=contexto is not None,
                 format_func=lambda nome: (
                     "Nenhum CSV associado" if nome == "" else nome
                 ),
@@ -397,6 +421,8 @@ elif pagina == "Conteúdos":
                     "csv_associado": novo_csv.strip(),
                     "fonte_texto": nova_fonte_texto.strip(),
                 }
+                if contexto is not None:
+                    dados_atualizados[COLUNA_PLANILHA] = planilha[COLUNA_PLANILHA]
 
                 try:
                     atualizar_conteudo(
@@ -429,6 +455,21 @@ elif pagina == "Conteúdos":
 
     else:
         st.info("Nenhum conteúdo encontrado.")
+
+
+elif pagina == "Indicadores" and contexto is not None:
+    st.subheader("Indicadores")
+    fontes = {nome: nome for nome in listar_csvs()} if projeto is not None else {}
+    cadastrar_indicadores(projeto, fontes)
+    if planilha is not None:
+        referencia = planilha["referencia_fonte"]
+        if referencia in fontes:
+            try:
+                st.dataframe(ler_csv(referencia), width="stretch", hide_index=True)
+            except (ValueError, OSError):
+                st.warning("Não foi possível ler o CSV da planilha.")
+        else:
+            st.info("O CSV cadastrado está indisponível.")
 
 
 elif pagina == "Indicadores":
@@ -486,6 +527,8 @@ elif pagina == "Indicadores":
 
 elif pagina == "Importação JSON":
     st.subheader("Importação de conteúdos por JSON")
+    if contexto is not None:
+        st.caption(f"ID do projeto no JSON: {projeto}. Planilha de destino: {planilha['nome']}.")
 
     st.write(
         "Carregue e valide os conteúdos padronizados "
@@ -495,6 +538,7 @@ elif pagina == "Importação JSON":
     arquivo_json = st.file_uploader(
         "Selecione um arquivo JSON",
         type=["json"],
+        key=f"arquivo_importacao_json{sufixo_contexto}",
     )
 
     if arquivo_json is not None:
@@ -512,6 +556,8 @@ elif pagina == "Importação JSON":
                 caminho_temporario = Path(arquivo.name)
 
             dados = importar_json(caminho_temporario)
+            if contexto is not None and dados["projeto"]["id_projeto"].strip() != projeto:
+                raise ValueError("O projeto do JSON diverge do projeto selecionado.")
 
             st.success("JSON validado com sucesso!")
 
@@ -534,10 +580,7 @@ elif pagina == "Importação JSON":
             # Compara o JSON com o Google Sheets.
             st.subheader("Verificação de duplicidades")
 
-            novos, existentes = verificar_duplicidades(
-                dados,
-                conteudos,
-            )
+            novos, existentes = verificar_duplicidades(dados, registros)
 
             col1, col2 = st.columns(2)
 
@@ -598,14 +641,16 @@ elif pagina == "Importação JSON":
                     confirmar = st.checkbox(
                         "Confirmo que revisei os conteúdos e autorizo "
                         "a gravação no Google Sheets",
-                        key="confirmar_importacao_json",
+                        key=f"confirmar_importacao_json{sufixo_contexto}",
                     )
 
                     if st.button(
                         "Importar conteúdos novos",
+                        key=f"importar_json{sufixo_contexto}",
                         type="primary",
                         disabled=not confirmar,
                     ):
+                        importados = 0
                         try:
                             registros_atuais = listar_conteudos()
 
@@ -630,13 +675,13 @@ elif pagina == "Importação JSON":
                                     "projeto"
                                 ]["id_projeto"]
 
-                                importados = 0
-
                                 for conteudo in novos_atuais:
                                     registro = preparar_conteudo_sheets(
                                         id_projeto,
                                         conteudo,
                                     )
+                                    if contexto is not None:
+                                        registro[COLUNA_PLANILHA] = planilha[COLUNA_PLANILHA]
 
                                     cadastrar_conteudo(registro)
                                     importados += 1
@@ -653,9 +698,8 @@ elif pagina == "Importação JSON":
                         except Exception as erro:
                             st.error(
                                 "A importação foi interrompida: "
-                                f"{erro}. Confira os registros na planilha "
-                                "antes de tentar novamente; alguns podem "
-                                "ter sido gravados."
+                                f"{erro}. Registros com gravação confirmada: {importados}. "
+                                "Confira os registros antes de retomar."
                             )
 
             st.caption(
@@ -718,6 +762,8 @@ elif pagina == "Exportação CSV":
 
     if aprovados:
         df = pd.DataFrame(aprovados)
+        if contexto is not None or COLUNA_PLANILHA in df.columns:
+            df = df.reindex(columns=COLUNAS)
 
         st.dataframe(
             df,

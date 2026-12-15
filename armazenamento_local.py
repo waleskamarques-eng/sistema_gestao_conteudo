@@ -7,7 +7,7 @@ Ativado apenas pelo secrets.toml local:
     arquivo_csv = "dados_locais/conteudos.csv"   # opcional
 
 A classe AbaCSV imita os métodos de gspread.Worksheet usados pelo sistema
-(get_all_records, append_row, update e title), para que repositorio_sheets.py
+(get_all_records, append_row, row_values, update e title), para que repositorio_sheets.py
 funcione sem alterações. Nunca configure isso no Streamlit Cloud.
 """
 
@@ -71,6 +71,10 @@ class AbaCSV:
         linhas.append(["" if v is None else str(v) for v in valores])
         self._gravar(linhas)
 
+    def row_values(self, numero):
+        linhas = self._ler()
+        return linhas[numero - 1] if 0 < numero <= len(linhas) else []
+
     def update(self, range_name, values, value_input_option=None):
         # Aceita intervalos de uma linha no formato "A5:I5" (linha 1 = cabeçalho).
         correspondencia = re.fullmatch(r"[A-Z]+(\d+):[A-Z]+(\d+)", range_name)
@@ -82,5 +86,6 @@ class AbaCSV:
         if indice < 1 or indice >= len(linhas):
             raise ValueError(f"Linha {indice + 1} não existe no CSV local.")
 
-        linhas[indice] = ["" if v is None else str(v) for v in values[0]]
+        novos_valores = ["" if v is None else str(v) for v in values[0]]
+        linhas[indice][:len(novos_valores)] = novos_valores
         self._gravar(linhas)

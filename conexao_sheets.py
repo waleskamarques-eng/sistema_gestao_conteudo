@@ -62,12 +62,15 @@ def _csv_local():
     return caminho if caminho.is_absolute() else PASTA_PROJETO / caminho
 
 
-def conectar_planilha():
+def conectar_planilha(nome_aba="CONTEUDOS", colunas=None):
     caminho_csv = _csv_local()
     if caminho_csv:
         from armazenamento_local import AbaCSV
 
-        return AbaCSV(caminho_csv)
+        if nome_aba == "CONTEUDOS":
+            return AbaCSV(caminho_csv) if colunas is None else AbaCSV(caminho_csv, colunas)
+        caminho_aba = caminho_csv.with_name(f"{caminho_csv.stem}.{nome_aba.lower()}.csv")
+        return AbaCSV(caminho_aba, colunas)
 
     try:
         id_planilha = st.secrets.get("sheets", {}).get("spreadsheet_id")
@@ -81,7 +84,7 @@ def conectar_planilha():
     cliente = gspread.authorize(credenciais)
     planilha = cliente.open_by_key(id_planilha.strip())
 
-    return planilha.worksheet("CONTEUDOS")
+    return planilha.worksheet(nome_aba)
 
 
 if __name__ == "__main__":
