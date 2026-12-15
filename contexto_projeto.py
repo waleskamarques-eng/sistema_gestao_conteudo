@@ -44,6 +44,7 @@ def selecionar_contexto():
 
     if projeto is None:
         return None, None
+    st.text(f"Projeto · {projetos[projeto]}")
     planilhas = {
         str(planilha["id_planilha_indicadores"]): planilha
         for planilha in listar_planilhas_indicadores(projeto)

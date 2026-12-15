@@ -70,6 +70,33 @@ class TesteMultiprojeto(TestCase):
         self.assertEqual(atualizado["titulo"], "Título revisado")
         self.assertEqual(atualizado["csv_associado"], "drive:arquivo")
 
+    def test_identidade_e_navegacao_multiprojeto(self):
+        usuario = Mock(is_logged_in=True)
+        usuario.get.return_value = "beta@example.com"
+        self.enterContext(patch.object(st, "user", usuario))
+        codigo, quantidade = subn(
+            r"(?ms)^USUARIOS_AUTORIZADOS = \{.*?^\}",
+            'USUARIOS_AUTORIZADOS = {"beta@example.com"}',
+            DEMO.with_name("app.py").read_text(encoding="utf-8"),
+        )
+        self.assertEqual(quantidade, 1)
+        for nome in ("Mobilidade", "Habitação"):
+            cadastrar_projeto(nome)
+        for app in (AppTest.from_string(codigo), AppTest.from_file(str(DEMO))):
+            app.run(timeout=15)
+            self.assertFalse(app.exception)
+            self.assertEqual(app.title[0].value, "Sistema de Gestão de Conteúdo")
+            self.assertIn("Instituto Pereira Passos", [c.value for c in app.sidebar.caption])
+            fluxo = "Projeto → Indicadores → Conteúdos → Revisão → Exportação"
+            self.assertIn(fluxo, [m.value for m in app.markdown])
+            rotulos = [getattr(item, "label", None) for item in app.sidebar]
+            for controle in ("Projeto", "Criar projeto"):
+                self.assertLess(rotulos.index(controle), rotulos.index("Navegação"))
+            for projeto in listar_projetos():
+                app.sidebar.selectbox(key="projeto_contexto").select(projeto["id_projeto"]).run()
+                self.assertFalse(app.exception)
+                self.assertEqual(app.text[0].value, f"Projeto · {projeto['nome']}")
+
     def test_interface_cria_catalogos_e_limpa_planilha_ao_trocar_projeto(self):
         self.enterContext(patch("leitor_csv.listar_csvs", return_value=["local.csv"]))
         self.enterContext(patch("leitor_csv.ler_csv", return_value=pd.DataFrame({"dado": [42]})))

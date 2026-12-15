@@ -65,6 +65,7 @@ if email_dev:
 else:
     if not st.user.is_logged_in:
         st.title("Sistema de Gestão de Conteúdo")
+        st.caption("Instituto Pereira Passos (IPP)")
         st.info("Entre com sua conta Google para acessar o sistema.")
 
         if st.button("Entrar com Google", type="primary"):
@@ -152,26 +153,13 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-st.sidebar.markdown("### Primeira Infância")
-st.sidebar.caption("Gestão editorial de conteúdos")
+st.sidebar.markdown("### IPP")
+st.sidebar.caption("Instituto Pereira Passos")
 if not email_dev and st.sidebar.button("Sair", key="sair_google"):
     st.logout()
 st.sidebar.divider()
 
 st.title("Sistema de Gestão de Conteúdo")
-st.caption("PRIMEIRA INFÂNCIA  •  Ambiente de demonstração  •  Google Sheets")
-
-pagina = st.sidebar.radio(
-    "Navegação",
-    [
-        "Início",
-        "Indicadores",
-        "Conteúdos",
-        "Importação JSON",
-        "Revisões",
-        "Exportação CSV",
-    ],
-)
 
 # Exibe uma notificação após recarregar a página.
 if "mensagem_sucesso" in st.session_state:
@@ -189,6 +177,20 @@ except Exception as erro:
     st.stop()
 
 if contexto is not None:
+    st.sidebar.divider()
+pagina = st.sidebar.radio(
+    "Navegação",
+    [
+        "Início",
+        "Indicadores",
+        "Conteúdos",
+        "Importação JSON",
+        "Revisões",
+        "Exportação CSV",
+    ],
+)
+
+if contexto is not None:
     projeto, planilha = contexto
     conteudos = conteudos_da_planilha(conteudos, projeto, planilha)
     if pagina not in ("Início", "Indicadores") and planilha is None:
@@ -199,8 +201,10 @@ sufixo_contexto = f"_{planilha[COLUNA_PLANILHA]}" if contexto is not None and pl
 
 if pagina == "Início":
     st.subheader("Visão geral")
-    if contexto is not None:
-        st.info("Crie ou selecione um projeto na barra lateral e cadastre sua planilha em Indicadores.")
+    if contexto is not None and projeto is None:
+        st.info("Crie ou selecione um projeto na barra lateral.")
+    elif contexto is not None and planilha is None:
+        st.info("Selecione uma planilha na barra lateral ou cadastre uma em Indicadores.")
     st.write(
         "Acompanhe o andamento dos conteúdos editoriais do projeto, "
         "desde o cadastro até a aprovação."
@@ -231,18 +235,15 @@ if pagina == "Início":
         ),
     )
 
-    st.success("Sistema conectado ao Google Sheets.")
     st.markdown("#### Como funciona")
-    st.write(
-        "**1. Cadastrar** um conteúdo e associar um CSV  →  "
-        "**2. Revisar** o texto  →  "
-        "**3. Aprovar** o registro  →  "
-        "**4. Exportar** os conteúdos aprovados."
-    )
-    st.caption(
-        "Protótipo em evolução: login individual, permissões e histórico "
-        "de alterações ainda não estão disponíveis."
-    )
+    if contexto is not None:
+        st.write("Projeto → Indicadores → Conteúdos → Revisão → Exportação")
+        st.caption(
+            "Escolha o projeto e a planilha de indicadores. Cadastre ou importe os conteúdos, "
+            "revise os textos e exporte os aprovados em CSV."
+        )
+    else:
+        st.write("Cadastre um conteúdo, associe um CSV, revise o texto e exporte os aprovados.")
 
 
 elif pagina == "Conteúdos":
@@ -643,10 +644,10 @@ elif pagina == "Indicadores" and contexto is not None:
 
 
 elif pagina == "Indicadores":
-    st.subheader("Indicadores da Primeira Infância")
+    st.subheader("Indicadores")
 
     st.write(
-        "Consulte os CSVs gerados pelos pipelines do projeto."
+        "Consulte os arquivos CSV disponíveis para o projeto."
     )
 
     try:
