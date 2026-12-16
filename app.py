@@ -98,14 +98,20 @@ if email_usuario not in USUARIOS_AUTORIZADOS and not _acesso_temporario_hml(emai
     st.stop()
 
 
+# Vale apenas nesta execução. Uma nova interação permite consultar de novo.
+falha_drive = None
+
+
 def _mostrar_falha_drive(erro, exibir):
-    if isinstance(erro, ReautenticacaoDrive):
-        st.session_state["reautenticar_drive"] = True
+    global falha_drive
+    if falha_drive is not None:
+        return
+    falha_drive = erro
     exibir(str(erro))
 
 
 def _opcoes_csv_drive():
-    if email_dev or not st.user.tokens.get("access"):
+    if email_dev:
         return {}
     try:
         return listar_csvs_drive()
@@ -115,6 +121,8 @@ def _opcoes_csv_drive():
 
 
 def _mostrar_csv_drive(referencia):
+    if falha_drive is not None:
+        return
     if email_dev:
         st.info("Entre com o Google para visualizar o CSV do Drive.")
         return
@@ -431,7 +439,7 @@ elif pagina == "Conteúdos":
 
         st.dataframe(
             df_consulta,
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
 
@@ -633,7 +641,8 @@ elif pagina == "Indicadores" and contexto is not None:
     fontes = {nome: nome for nome in listar_csvs()} if projeto is not None else {}
     if projeto is not None:
         fontes.update(_opcoes_csv_drive())
-    cadastrar_indicadores(projeto, fontes)
+    if fontes or falha_drive is None:
+        cadastrar_indicadores(projeto, fontes)
     if planilha is not None:
         referencia = planilha["referencia_fonte"]
         if referencia.startswith(PREFIXO_CSV_DRIVE):
@@ -681,7 +690,7 @@ elif pagina == "Indicadores":
                 st.success(f"Arquivo carregado: {arquivo_selecionado}")
                 st.write(f"Total de registros: {len(dados)}")
                 st.dataframe(dados, width="stretch", hide_index=True)
-        else:
+        elif falha_drive is None:
             st.info("Nenhum CSV encontrado.")
 
     except (
@@ -921,7 +930,7 @@ elif pagina == "Exportação CSV":
 
         st.dataframe(
             df,
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
 
@@ -933,8 +942,10 @@ elif pagina == "Exportação CSV":
             mime="text/csv",
         )
 
-        if email_dev or not st.user.tokens.get("access"):
+        if email_dev:
             st.info("Entre com o Google e autorize o acesso ao Drive para enviar o CSV.")
+        elif not st.user.tokens.get("access"):
+            _mostrar_falha_drive(ReautenticacaoDrive("Entre novamente com o Google para usar o Drive."), st.warning)
         else:
             botao_drive = st.empty()
             chave_resultado = f"resultado_envio_drive{sufixo_contexto}"
@@ -944,9 +955,8 @@ elif pagina == "Exportação CSV":
                     link = enviar_csv_drive(csv)
                     st.session_state[chave_resultado] = ("sucesso", link)
                 except ErroCSVDrive as erro:
-                    if isinstance(erro, ReautenticacaoDrive):
-                        st.session_state["reautenticar_drive"] = True
-                    st.session_state[chave_resultado] = ("erro", str(erro))
+                    tipo = "autorizacao" if isinstance(erro, ReautenticacaoDrive) else "erro"
+                    st.session_state[chave_resultado] = (tipo, str(erro))
                 st.rerun()
 
             resultado = st.session_state.pop(chave_resultado, None)
@@ -955,6 +965,8 @@ elif pagina == "Exportação CSV":
                 if tipo == "sucesso":
                     st.success("CSV salvo em Meu Drive.")
                     st.link_button("Abrir no Google Drive", valor)
+                elif tipo == "autorizacao":
+                    _mostrar_falha_drive(ReautenticacaoDrive(valor), st.error)
                 else:
                     st.error(valor)
 
@@ -963,7 +975,8 @@ elif pagina == "Exportação CSV":
             "Nenhum conteúdo aprovado disponível para exportação."
         )
 
-if not email_dev and st.session_state.get("reautenticar_drive"):
+if not email_dev and isinstance(falha_drive, ReautenticacaoDrive):
+    st.sidebar.caption("Salve suas alterações antes de sair. Depois, escolha Entrar com Google.")
     st.sidebar.button(
-        "Entrar novamente com o Google", key="reautenticar_google_drive", on_click=st.logout
+        "Reconectar ao Drive", key="reautenticar_google_drive", on_click=st.logout
     )

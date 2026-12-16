@@ -278,7 +278,7 @@ elif pagina == "Conteúdos":
 
         st.dataframe(
             df_consulta,
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
 
@@ -754,7 +754,7 @@ elif pagina == "Exportação CSV":
 
         st.dataframe(
             df,
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
 

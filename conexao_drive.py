@@ -60,11 +60,14 @@ def _erro_drive(operacao, erro):
     elif status == 429 or (status == 403 and _limite_drive(erro)):
         categoria = "limite"
         falha = ErroCSVDrive("O Google Drive atingiu um limite de uso ou armazenamento.")
-    elif status in (403, 404):
-        categoria = "permissao" if status == 403 else "arquivo_indisponivel"
+    elif status == 403:
+        categoria = "permissao"
         falha = ErroCSVDrive(
-            "O recurso do Drive está indisponível para esta conta. Confira a autorização e o acesso."
+            "O Drive negou permissão para esta operação. Confira a conta e as permissões de acesso."
         )
+    elif status == 404:
+        categoria = "arquivo_indisponivel"
+        falha = ErroCSVDrive("O arquivo do Drive não foi encontrado ou está inacessível para esta conta.")
     else:
         categoria = "indisponibilidade" if isinstance(erro, OSError) or (
             status is not None and 500 <= status < 600
