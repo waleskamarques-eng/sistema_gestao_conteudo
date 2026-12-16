@@ -29,15 +29,18 @@ def selecionar_contexto():
         st.session_state.pop("planilha_contexto", None)
         limpar_edicao()
 
+    if st.session_state.pop("projeto_criado", False):
+        st.session_state.pop("nome_novo_projeto", None)
     projeto = st.sidebar.selectbox(
         "Projeto", projetos, format_func=projetos.get, index=None,
         key="projeto_contexto", on_change=limpar_planilha,
     )
     with st.sidebar.form("novo_projeto"):
-        nome = st.text_input("Nome do novo projeto")
+        nome = st.text_input("Nome do novo projeto", key="nome_novo_projeto")
         if st.form_submit_button("Criar projeto"):
             try:
                 cadastrar_projeto(nome)
+                st.session_state["projeto_criado"] = True
             except ValueError as erro:
                 st.sidebar.error(str(erro))
             else:
@@ -50,6 +53,12 @@ def selecionar_contexto():
         str(planilha["id_planilha_indicadores"]): planilha
         for planilha in listar_planilhas_indicadores(projeto)
     }
+    nova = st.session_state.pop("nova_planilha", None)
+    if nova in planilhas:
+        limpar_edicao()
+        st.session_state["planilha_contexto"] = nova
+        st.session_state.pop(f"nome_planilha_{projeto}", None)
+        st.session_state.pop(f"fonte_planilha_{projeto}", None)
     selecionada = st.sidebar.selectbox(
         "Planilha de indicadores", planilhas, index=None,
         format_func=lambda identificador: planilhas[identificador]["nome"],
@@ -67,11 +76,13 @@ def cadastrar_indicadores(projeto, fontes):
         return
 
     with st.form(f"nova_planilha_indicadores_{projeto}"):
-        nome = st.text_input("Nome da planilha")
-        fonte = st.selectbox("Arquivo CSV", fontes, format_func=fontes.get, index=None)
+        nome = st.text_input("Nome da planilha", key=f"nome_planilha_{projeto}")
+        fonte = st.selectbox("Arquivo CSV", fontes, format_func=fontes.get, index=None,
+                             key=f"fonte_planilha_{projeto}")
         if st.form_submit_button("Cadastrar planilha"):
             try:
-                cadastrar_planilha_indicadores(projeto, nome, fonte or "")
+                nova = cadastrar_planilha_indicadores(projeto, nome, fonte or "")
+                st.session_state["nova_planilha"] = nova
             except ValueError as erro:
                 st.error(str(erro))
             else:

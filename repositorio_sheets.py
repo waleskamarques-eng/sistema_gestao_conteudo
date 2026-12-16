@@ -50,9 +50,11 @@ def cadastrar_planilha_indicadores(id_projeto, nome, referencia_fonte):
         raise ValueError("Informe o nome da planilha e selecione um CSV.")
     if not any(str(projeto["id_projeto"]) == id_projeto for projeto in listar_projetos()):
         raise ValueError("O projeto selecionado não está disponível.")
+    identificador = f"planilha-{uuid4().hex}"
     conectar_planilha("PLANILHAS_INDICADORES", COLUNAS_PLANILHAS).append_row(
-        [f"planilha-{uuid4().hex}", id_projeto, nome, referencia_fonte], value_input_option="RAW"
+        [identificador, id_projeto, nome, referencia_fonte], value_input_option="RAW"
     )
+    return identificador
 
 
 def referencias_csv_por_projeto(conteudos):

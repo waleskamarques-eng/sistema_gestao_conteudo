@@ -14,12 +14,7 @@ from conexao_drive import (
     listar_csvs_drive,
 )
 from leitor_csv import listar_csvs, ler_csv
-from importador_json import (
-    importar_json,
-    verificar_duplicidades,
-    preparar_conteudo_sheets,
-    validar_conteudos_para_gravacao,
-)
+from importacao_conteudos import mostrar_importacao
 from repositorio_sheets import (
     COLUNA_PLANILHA,
     COLUNAS,
@@ -193,7 +188,7 @@ pagina = st.sidebar.radio(
         "Início",
         "Indicadores",
         "Conteúdos",
-        "Importação JSON",
+        "Importação de conteúdos",
         "Revisões",
         "Exportação CSV",
     ],
@@ -262,12 +257,13 @@ elif pagina == "Conteúdos":
     st.subheader("Cadastro de conteúdos")
     csvs_drive = _opcoes_csv_drive()
 
+    versao_cadastro = st.session_state.get("versao_cadastro", 0)
     # Upload fora do formulário para mostrar a prévia imediatamente.
     arquivo_csv_upload = st.file_uploader(
         "Enviar CSV para teste (opcional)",
         type=["csv"],
         help="O arquivo fica disponível apenas nesta sessão; não é armazenado na nuvem.",
-        key=f"upload_csv_cadastro{sufixo_contexto}",
+        key=f"upload_csv_cadastro{sufixo_contexto}_{versao_cadastro}",
         disabled=contexto is not None,
     )
 
@@ -290,7 +286,6 @@ elif pagina == "Conteúdos":
         except (ValueError, UnicodeError, pd.errors.ParserError, OSError) as erro:
             st.error(f"Erro ao ler CSV: {erro}")
 
-    versao_cadastro = st.session_state.get("versao_cadastro", 0)
     chave_cadastro = f"cadastro_{email_usuario}_{versao_cadastro}{sufixo_contexto}"
     with st.form(chave_cadastro):
         id_projeto = st.text_input(
@@ -705,202 +700,8 @@ elif pagina == "Indicadores":
         )
 
 
-elif pagina == "Importação JSON":
-    st.subheader("Importação de conteúdos por JSON")
-    if contexto is not None:
-        st.caption(f"ID do projeto no JSON: {projeto}. Planilha de destino: {planilha['nome']}.")
-
-    st.write(
-        "Carregue e valide os conteúdos padronizados "
-        "antes de importá-los para o sistema."
-    )
-
-    arquivo_json = st.file_uploader(
-        "Selecione um arquivo JSON",
-        type=["json"],
-        key=f"arquivo_importacao_json{sufixo_contexto}",
-    )
-
-    if arquivo_json is not None:
-        import tempfile
-        from pathlib import Path
-
-        caminho_temporario = None
-
-        try:
-            with tempfile.NamedTemporaryFile(
-                suffix=".json",
-                delete=False,
-            ) as arquivo:
-                arquivo.write(arquivo_json.getvalue())
-                caminho_temporario = Path(arquivo.name)
-
-            dados = importar_json(caminho_temporario)
-            if contexto is not None and dados["projeto"]["id_projeto"].strip() != projeto:
-                raise ValueError("O projeto do JSON diverge do projeto selecionado.")
-
-            st.success("JSON validado com sucesso!")
-
-            st.write(
-                "Projeto:",
-                dados["projeto"]["id_projeto"],
-            )
-
-            st.write(
-                "Total de conteúdos:",
-                len(dados["conteudos"]),
-            )
-
-            st.dataframe(
-                pd.DataFrame(dados["conteudos"]),
-                width="stretch",
-                hide_index=True,
-            )
-
-            # Compara o JSON com o Google Sheets.
-            st.subheader("Verificação de duplicidades")
-
-            novos, existentes = verificar_duplicidades(dados, registros)
-
-            col1, col2 = st.columns(2)
-
-            col1.metric(
-                "Conteúdos novos",
-                len(novos),
-            )
-
-            col2.metric(
-                "Já cadastrados",
-                len(existentes),
-            )
-
-            if novos:
-                st.write("Conteúdos novos:")
-
-                st.dataframe(
-                    pd.DataFrame(novos),
-                    width="stretch",
-                    hide_index=True,
-                )
-
-            if existentes:
-                st.warning(
-                    "Estes conteúdos já existem no Google Sheets "
-                    "e não devem ser cadastrados novamente."
-                )
-
-                st.dataframe(
-                    pd.DataFrame(existentes),
-                    width="stretch",
-                    hide_index=True,
-                )
-
-            if not novos:
-                st.info(
-                    "Não há conteúdos novos para importar."
-                )
-
-            else:
-                try:
-                    validar_conteudos_para_gravacao(
-                        dados,
-                        novos,
-                    )
-
-                except ValueError as erro:
-                    st.warning(
-                        "Gravação bloqueada: " + str(erro)
-                    )
-
-                else:
-                    st.write(
-                        "A importação adicionará somente os conteúdos "
-                        "novos. Os registros existentes serão preservados."
-                    )
-
-                    confirmar = st.checkbox(
-                        "Confirmo que revisei os conteúdos e autorizo "
-                        "a gravação no Google Sheets",
-                        key=f"confirmar_importacao_json{sufixo_contexto}",
-                    )
-
-                    if st.button(
-                        "Importar conteúdos novos",
-                        key=f"importar_json{sufixo_contexto}",
-                        type="primary",
-                        disabled=not confirmar,
-                    ):
-                        importados = 0
-                        try:
-                            registros_atuais = listar_conteudos()
-
-                            novos_atuais, _ = verificar_duplicidades(
-                                dados,
-                                registros_atuais,
-                            )
-
-                            if not novos_atuais:
-                                st.info(
-                                    "Todos os conteúdos já estão "
-                                    "cadastrados. Nenhum registro foi criado."
-                                )
-
-                            else:
-                                validar_conteudos_para_gravacao(
-                                    dados,
-                                    novos_atuais,
-                                )
-
-                                id_projeto = dados[
-                                    "projeto"
-                                ]["id_projeto"]
-
-                                for conteudo in novos_atuais:
-                                    registro = preparar_conteudo_sheets(
-                                        id_projeto,
-                                        conteudo,
-                                    )
-                                    if contexto is not None:
-                                        registro[COLUNA_PLANILHA] = planilha[COLUNA_PLANILHA]
-
-                                    cadastrar_conteudo(registro)
-                                    importados += 1
-
-                                st.session_state[
-                                    "mensagem_sucesso"
-                                ] = (
-                                    f"{importados} conteúdo(s) "
-                                    "importado(s) para o Google Sheets!"
-                                )
-
-                                st.rerun()
-
-                        except Exception as erro:
-                            st.error(
-                                "A importação foi interrompida: "
-                                f"{erro}. Registros com gravação confirmada: {importados}. "
-                                "Confira os registros antes de retomar."
-                            )
-
-            st.caption(
-                "A pré-visualização não altera a planilha. "
-                "A gravação só ocorre após confirmação."
-            )
-
-        except (
-            ValueError,
-            OSError,
-            UnicodeError,
-        ) as erro:
-            st.error(
-                f"Erro na importação: {erro}"
-            )
-
-        finally:
-            if caminho_temporario is not None:
-                caminho_temporario.unlink(
-                    missing_ok=True
-                )
+elif pagina == "Importação de conteúdos":
+    mostrar_importacao(contexto, registros)
 
 
 elif pagina == "Revisões":

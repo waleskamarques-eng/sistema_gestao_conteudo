@@ -35,6 +35,18 @@ def importar_json(caminho):
     with caminho.open("r", encoding="utf-8") as arquivo:
         dados = json.load(arquivo)
 
+    validar_estrutura(dados)
+    identificadores = set()
+    for indice, conteudo in enumerate(dados["conteudos"], 1):
+        validar_item(conteudo, indice)
+        identificador = conteudo["id_conteudo"].strip()
+        if identificador in identificadores:
+            raise ValueError(f"Identificador duplicado: {identificador}")
+        identificadores.add(identificador)
+    return dados
+
+
+def validar_estrutura(dados):
     if not isinstance(dados, dict):
         raise ValueError(
             "O JSON deve conter um objeto."
@@ -64,92 +76,24 @@ def importar_json(caminho):
             "A lista de conteúdos é obrigatória."
         )
 
-    identificadores = set()
 
-    for indice, conteudo in enumerate(
-        conteudos,
-        start=1
-    ):
-
-        if not isinstance(conteudo, dict):
-            raise ValueError(
-                f"Conteúdo {indice} inválido."
-            )
-
-        # Verifica os campos obrigatórios.
-        campos_ausentes = (
-            CAMPOS_OBRIGATORIOS - conteudo.keys()
-        )
-
-        if campos_ausentes:
-            raise ValueError(
-                f"Conteúdo {indice}: campos ausentes: "
-                f"{sorted(campos_ausentes)}"
-            )
-
-        # Verifica os tipos dos campos de texto.
-        for campo in (
-            "id_conteudo",
-            "titulo",
-            "descricao",
-            "texto",
-            "status",
-            "fonte_texto",
-        ):
-
-            if not isinstance(conteudo[campo], str):
-                raise ValueError(
-                    f"Conteúdo {indice}: "
-                    f"{campo} deve ser texto."
-                )
-
-        identificador = (
-            conteudo["id_conteudo"].strip()
-        )
-
-        titulo = (
-            conteudo["titulo"].strip()
-        )
-
-        if not identificador or not titulo:
-            raise ValueError(
-                f"Conteúdo {indice}: "
-                "ID e título são obrigatórios."
-            )
-
-        # Impede IDs repetidos dentro do próprio JSON.
-        if identificador in identificadores:
-            raise ValueError(
-                f"Identificador duplicado: "
-                f"{identificador}"
-            )
-
-        identificadores.add(identificador)
-
-        # Valida o status.
-        if conteudo["status"] not in STATUS_VALIDOS:
-            raise ValueError(
-                f"Conteúdo {indice}: "
-                "status inválido."
-            )
-
-        # Valida a lista de arquivos de dados.
-        arquivos = conteudo["arquivos_dados"]
-
-        if (
-            not isinstance(arquivos, list)
-            or not all(
-                isinstance(nome, str)
-                and nome.strip()
-                for nome in arquivos
-            )
-        ):
-            raise ValueError(
-                f"Conteúdo {indice}: "
-                "arquivos_dados inválido."
-            )
-
-    return dados
+def validar_item(conteudo, indice):
+    if not isinstance(conteudo, dict):
+        raise ValueError(f"Conteúdo {indice} inválido.")
+    ausentes = CAMPOS_OBRIGATORIOS - conteudo.keys()
+    if ausentes:
+        raise ValueError(f"Conteúdo {indice}: faltam {', '.join(sorted(ausentes))}.")
+    for campo in sorted(CAMPOS_OBRIGATORIOS - {"arquivos_dados"}):
+        if not isinstance(conteudo[campo], str):
+            raise ValueError(f"Conteúdo {indice}: {campo} deve ser texto.")
+    for campo in ("id_conteudo", "titulo"):
+        if not conteudo[campo].strip():
+            raise ValueError(f"Conteúdo {indice}: preencha {campo}.")
+    if conteudo["status"] not in STATUS_VALIDOS:
+        raise ValueError(f"Conteúdo {indice}: status inválido.")
+    arquivos = conteudo["arquivos_dados"]
+    if not isinstance(arquivos, list) or not all(isinstance(a, str) and a.strip() for a in arquivos):
+        raise ValueError(f"Conteúdo {indice}: arquivos_dados inválido.")
 
 
 def verificar_duplicidades(
