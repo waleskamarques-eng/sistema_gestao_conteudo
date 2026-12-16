@@ -20,6 +20,7 @@ def selecionar_contexto():
     projetos = {str(projeto["id_projeto"]): projeto["nome"] for projeto in listar_projetos()}
 
     def limpar_edicao():
+        st.session_state.pop("revisao_aberta", None)
         chave = st.session_state.pop("registro_selecionado", None)
         if chave is not None:
             st.session_state.pop(f"original_{chave}", None)

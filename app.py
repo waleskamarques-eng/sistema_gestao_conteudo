@@ -3,6 +3,7 @@ import pandas as pd
 import streamlit as st
 
 from contexto_projeto import cadastrar_indicadores, selecionar_contexto
+from revisao_editorial import mostrar_revisoes
 
 from conexao_drive import (
     PREFIXO_CSV_DRIVE,
@@ -189,6 +190,9 @@ pagina = st.sidebar.radio(
         "Exportação CSV",
     ],
 )
+
+if pagina != "Revisões":
+    st.session_state.pop("revisao_aberta", None)
 
 if contexto is not None:
     projeto, planilha = contexto
@@ -891,24 +895,7 @@ elif pagina == "Importação JSON":
 
 
 elif pagina == "Revisões":
-    st.subheader("Controle de revisões")
-
-    em_revisao = [
-        c
-        for c in conteudos
-        if c["status"] == "Em revisão"
-    ]
-
-    if em_revisao:
-        st.dataframe(
-            pd.DataFrame(em_revisao),
-            use_container_width=True,
-            hide_index=True,
-        )
-    else:
-        st.info(
-            "Nenhum conteúdo em revisão."
-        )
+    mostrar_revisoes(conteudos, email_usuario, _mostrar_csv_drive)
 
 
 elif pagina == "Exportação CSV":
