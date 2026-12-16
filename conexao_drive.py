@@ -94,6 +94,7 @@ def _limite_drive(erro):
 def listar_csvs_drive():
     """Retorna referências e rótulos dos CSVs acessíveis à sessão atual."""
     arquivos_csv = {}
+    ocorrencias = {}
     pagina = None
     try:
         arquivos = conectar_drive().files()
@@ -107,7 +108,11 @@ def listar_csvs_drive():
             for arquivo in resposta.get("files", []):
                 if _eh_csv(arquivo):
                     referencia = PREFIXO_CSV_DRIVE + arquivo["id"]
-                    arquivos_csv[referencia] = f'{arquivo["name"]} (Drive · {arquivo["id"]})'
+                    nome = arquivo["name"]
+                    numero = ocorrencias.get(nome, 0) + 1
+                    ocorrencias[nome] = numero
+                    origem = "Drive" if numero == 1 else f"Drive · arquivo {numero}"
+                    arquivos_csv[referencia] = f"{nome} ({origem})"
             pagina = resposta.get("nextPageToken")
             if not pagina:
                 return dict(sorted(arquivos_csv.items(), key=lambda item: item[1].casefold()))

@@ -1,8 +1,13 @@
 
+from hashlib import sha256
+
 import pandas as pd
 import streamlit as st
 
-from contexto_projeto import cadastrar_indicadores, selecionar_contexto
+from contexto_projeto import (
+    cadastrar_indicadores, selecionar_contexto, nome_csv, preparar_exportacao,
+    quantidade, tabela_conteudos,
+)
 from revisao_editorial import mostrar_revisoes
 
 from conexao_drive import (
@@ -17,7 +22,6 @@ from leitor_csv import listar_csvs, ler_csv
 from importacao_conteudos import mostrar_importacao
 from repositorio_sheets import (
     COLUNA_PLANILHA,
-    COLUNAS,
     listar_conteudos,
     conteudos_da_planilha,
     referencias_csv_por_projeto,
@@ -103,10 +107,18 @@ def _mostrar_falha_drive(erro, exibir):
         return
     falha_drive = erro
     exibir(str(erro))
+    if not email_dev and isinstance(falha_drive, ReautenticacaoDrive):
+        st.sidebar.caption("Salve suas alterações antes de sair. Depois, escolha Entrar com Google.")
+        st.sidebar.button(
+            "Reconectar ao Drive", key="reautenticar_google_drive", on_click=st.logout
+        )
 
 
 def _opcoes_csv_drive():
     if email_dev:
+        return {}
+    if not st.user.tokens.get("access"):
+        _mostrar_falha_drive(ReautenticacaoDrive("Entre novamente com o Google para usar o Drive."), st.warning)
         return {}
     try:
         return listar_csvs_drive()
@@ -127,7 +139,7 @@ def _mostrar_csv_drive(referencia):
         _mostrar_falha_drive(erro, st.warning)
         return
     st.text(f"CSV do Drive: {nome}")
-    st.write(f"Total de registros: {len(dados)}")
+    st.caption(f"{quantidade(len(dados))} registros · {quantidade(len(dados.columns))} colunas · prévia de até 10 linhas")
     st.dataframe(dados.head(10), width="stretch", hide_index=True)
 
 
@@ -136,7 +148,8 @@ st.markdown(
     """
     <style>
       .block-container {padding-top: 1.8rem; padding-bottom: 2.5rem; max-width: 1250px;}
-      h1, h2, h3 {letter-spacing: -0.025em;}
+      h1, h2, h3, h4 {letter-spacing: -0.015em; overflow-wrap: anywhere;}
+      button {white-space: normal; overflow-wrap: anywhere;}
       h1 {color: #17365d; font-weight: 750;}
       [data-testid="stSidebar"] {background: #f1f6fb;}
       [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {color: #17365d;}
@@ -144,7 +157,7 @@ st.markdown(
         background: #ffffff;
         border: 1px solid #dbe6f1;
         border-radius: 14px;
-        padding: 1.1rem 1.25rem;
+        padding: 0.85rem 1rem;
         box-shadow: 0 3px 12px rgba(22, 54, 93, 0.05);
       }
       [data-testid="stMetricLabel"] {color: #4e647c;}
@@ -190,7 +203,7 @@ pagina = st.sidebar.radio(
         "Conteúdos",
         "Importação de conteúdos",
         "Revisões",
-        "Exportação CSV",
+        "Exportação de conteúdos",
     ],
 )
 
@@ -201,7 +214,7 @@ if contexto is not None:
     projeto, planilha = contexto
     conteudos = conteudos_da_planilha(conteudos, projeto, planilha)
     if pagina not in ("Início", "Indicadores") and planilha is None:
-        st.info("Selecione um projeto e uma planilha em Indicadores.")
+        st.info("Escolha um projeto e uma planilha na barra lateral. Para cadastrar uma planilha, abra Indicadores.")
         st.stop()
 sufixo_contexto = f"_{planilha[COLUNA_PLANILHA]}" if contexto is not None and planilha else ""
 
@@ -212,59 +225,46 @@ if pagina == "Início":
         st.info("Crie ou selecione um projeto na barra lateral.")
     elif contexto is not None and planilha is None:
         st.info("Selecione uma planilha na barra lateral ou cadastre uma em Indicadores.")
-    st.write(
-        "Acompanhe o andamento dos conteúdos editoriais do projeto, "
-        "desde o cadastro até a aprovação."
-    )
+    elif not conteudos:
+        st.info("Comece em Conteúdos para cadastrar um texto ou em Importação de conteúdos para carregar um lote.")
+    elif any(c["status"] == "Em revisão" for c in conteudos):
+        st.info("Há textos aguardando sua análise. Abra Revisões para continuar.")
+    elif any(c["status"] == "Rascunho" for c in conteudos):
+        st.info("Abra Conteúdos, revise os rascunhos e altere a situação para Em revisão.")
+    else:
+        st.info("Abra Exportação de conteúdos para escolher os aprovados e gerar o CSV.")
     st.divider()
     st.markdown("#### Resumo dos conteúdos")
 
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric(
-        "Conteúdos cadastrados",
-        len(conteudos),
-    )
-
-    col2.metric(
-        "Em revisão",
-        sum(
-            c["status"] == "Em revisão"
-            for c in conteudos
-        ),
-    )
-
-    col3.metric(
-        "Aprovados",
-        sum(
-            c["status"] == "Aprovado"
-            for c in conteudos
-        ),
-    )
+    for coluna, situacao in zip(st.columns(3), ("Rascunho", "Em revisão", "Aprovado")):
+        coluna.metric(situacao, quantidade(sum(c["status"] == situacao for c in conteudos)))
 
     st.markdown("#### Como funciona")
     if contexto is not None:
         st.write("Projeto → Indicadores → Conteúdos → Revisão → Exportação")
-        st.caption(
-            "Escolha o projeto e a planilha de indicadores. Cadastre ou importe os conteúdos, "
-            "revise os textos e exporte os aprovados em CSV."
+        st.markdown(
+            "1. Escolha o **projeto** na barra lateral e vincule um CSV em **Indicadores**.\n"
+            "2. Cadastre um texto em **Conteúdos** ou envie um lote em **Importação de conteúdos**.\n"
+            "3. Marque os textos como **Em revisão** e abra **Revisões** para aprovar ou devolver.\n"
+            "4. Em **Exportação de conteúdos**, selecione os aprovados e baixe o CSV."
         )
     else:
         st.write("Cadastre um conteúdo, associe um CSV, revise o texto e exporte os aprovados.")
 
 
 elif pagina == "Conteúdos":
-    st.subheader("Cadastro de conteúdos")
+    st.subheader("Conteúdos")
+    st.markdown("#### 1. Cadastrar conteúdo")
+    st.caption("Use um código único no projeto. Para consultar ou editar, avance até a busca abaixo.")
     csvs_drive = _opcoes_csv_drive()
 
     versao_cadastro = st.session_state.get("versao_cadastro", 0)
     # Upload fora do formulário para mostrar a prévia imediatamente.
-    arquivo_csv_upload = st.file_uploader(
-        "Enviar CSV para teste (opcional)",
+    arquivo_csv_upload = None if contexto is not None else st.file_uploader(
+        "Arraste um CSV ou clique para testar o arquivo (opcional)",
         type=["csv"],
         help="O arquivo fica disponível apenas nesta sessão; não é armazenado na nuvem.",
         key=f"upload_csv_cadastro{sufixo_contexto}_{versao_cadastro}",
-        disabled=contexto is not None,
     )
 
     nome_csv_upload = ""
@@ -277,7 +277,7 @@ elif pagina == "Conteúdos":
             else:
                 nome_csv_upload = arquivo_csv_upload.name
                 st.success(f"CSV carregado: {nome_csv_upload}")
-                st.write(f"Total de registros: {len(df_upload)}")
+                st.write(f"Total de registros: {quantidade(len(df_upload))}")
                 st.dataframe(df_upload.head(10), hide_index=True)
                 st.warning(
                     "Teste: ao salvar, apenas o nome do CSV será registrado no "
@@ -288,14 +288,11 @@ elif pagina == "Conteúdos":
 
     chave_cadastro = f"cadastro_{email_usuario}_{versao_cadastro}{sufixo_contexto}"
     with st.form(chave_cadastro):
-        id_projeto = st.text_input(
-            "ID do projeto",
-            value=projeto if contexto is not None else "PRIMEIRA-INFANCIA",
-            disabled=contexto is not None,
+        id_projeto = projeto if contexto is not None else st.text_input(
+            "ID do projeto", value="PRIMEIRA-INFANCIA"
         )
-
         id_conteudo = st.text_input(
-            "ID do conteúdo",
+            "Código do conteúdo",
             placeholder="CONT-003",
         )
 
@@ -309,7 +306,7 @@ elif pagina == "Conteúdos":
         )
 
         status = st.selectbox(
-            "Status",
+            "Situação",
             ["Rascunho", "Em revisão", "Aprovado"],
         )
 
@@ -321,14 +318,14 @@ elif pagina == "Conteúdos":
             opcoes_csv_cadastro = [planilha["referencia_fonte"]]
 
         csv_associado = st.selectbox(
-            "CSV associado (opcional)",
+            "CSV da planilha" if contexto is not None else "CSV associado (opcional)",
             options=opcoes_csv_cadastro,
             index=(
                 opcoes_csv_cadastro.index(nome_csv_upload)
                 if nome_csv_upload else 0
             ),
             format_func=lambda nome: (
-                "Nenhum CSV associado" if nome == "" else csvs_drive.get(nome, nome)
+                "Nenhum CSV associado" if nome == "" else nome_csv(nome, csvs_drive)
             ),
             key=f"csv_{chave_cadastro}",
             disabled=contexto is not None,
@@ -374,7 +371,7 @@ elif pagina == "Conteúdos":
             ]
         ):
             st.error(
-                "Preencha os IDs, o título, a descrição "
+                "Preencha os códigos, o título, a descrição "
                 "e a origem do texto."
             )
         else:
@@ -385,7 +382,7 @@ elif pagina == "Conteúdos":
                 st.session_state["versao_cadastro"] = versao_cadastro + 1
 
                 st.session_state["mensagem_sucesso"] = (
-                    "Conteúdo salvo no Google Sheets!"
+                    "Conteúdo cadastrado."
                 )
                 st.rerun()
 
@@ -395,11 +392,11 @@ elif pagina == "Conteúdos":
                 st.error(str(erro))
 
     st.divider()
-    st.subheader("Consultar conteúdos")
+    st.markdown("#### 2. Consultar conteúdos")
 
     if conteudos:
         busca = st.text_input(
-            "Buscar por título ou ID"
+            "Buscar por título ou código", placeholder="Digite parte do título ou do código"
         )
 
         filtrados = [
@@ -413,48 +410,17 @@ elif pagina == "Conteúdos":
             ).lower()
         ]
 
-        # Formata a data apenas para exibição.
-        df_consulta = pd.DataFrame(filtrados)
-
-        if (
-            not df_consulta.empty
-            and "atualizado_em" in df_consulta.columns
-        ):
-            datas = pd.to_datetime(
-                df_consulta["atualizado_em"],
-                errors="coerce",
-                utc=True,
-            )
-
-            df_consulta["atualizado_em"] = (
-                datas.dt.tz_convert("America/Sao_Paulo")
-                .dt.strftime("%d/%m/%Y %H:%M")
-                .fillna("")
-            )
-
-        st.dataframe(
-            df_consulta,
-            width="stretch",
-            hide_index=True,
-        )
-
+        if not filtrados:
+            st.info("Nenhum resultado. Confira o código ou tente outro título.")
+            st.stop()
+        tabela_conteudos(filtrados, csvs_drive)
         st.divider()
-        st.subheader("Editar conteúdo")
-
-        opcoes = {
-            (
-                f"{c['id_projeto']} | "
-                f"{c['id_conteudo']} - "
-                f"{c['titulo']}"
-            ): c
-            for c in conteudos
-        }
-
+        st.markdown("#### 3. Editar conteúdo")
+        opcoes = {(str(c["id_projeto"]), str(c["id_conteudo"])): c for c in filtrados}
         escolha = st.selectbox(
-            "Selecione um conteúdo",
-            list(opcoes.keys()),
+            "Selecione um conteúdo", list(opcoes),
+            format_func=lambda ids: f"{ids[1]} · {opcoes[ids]['titulo']}",
         )
-
         atual = opcoes[escolha]
 
         # Guarda a versão original ao abrir a edição.
@@ -532,7 +498,7 @@ elif pagina == "Conteúdos":
                 options=opcoes_csv,
                 index=opcoes_csv.index(csv_atual),
                 format_func=lambda nome: (
-                    "Nenhum CSV associado" if nome == "" else csvs_drive.get(nome, nome)
+                    "Nenhum CSV associado" if nome == "" else nome_csv(nome, csvs_drive)
                 ),
                 key=f"csv_edicao_{email_usuario}_{chave_registro}",
                 disabled=contexto is not None,
@@ -612,7 +578,7 @@ elif pagina == "Conteúdos":
                     )
 
                     st.session_state["mensagem_sucesso"] = (
-                        "Conteúdo atualizado no Google Sheets!"
+                        "Conteúdo atualizado."
                     )
 
                     st.rerun()
@@ -640,11 +606,16 @@ elif pagina == "Indicadores" and contexto is not None:
         cadastrar_indicadores(projeto, fontes)
     if planilha is not None:
         referencia = planilha["referencia_fonte"]
+        st.divider()
+        st.markdown("#### Prévia da planilha ativa")
+        st.text(nome_csv(referencia, fontes))
         if referencia.startswith(PREFIXO_CSV_DRIVE):
             _mostrar_csv_drive(referencia)
         elif referencia in fontes:
             try:
-                st.dataframe(ler_csv(referencia), width="stretch", hide_index=True)
+                dados = ler_csv(referencia)
+                st.caption(f"{quantidade(len(dados))} registros · {quantidade(len(dados.columns))} colunas")
+                st.dataframe(dados, width="stretch", hide_index=True)
             except (ValueError, OSError):
                 st.warning("Não foi possível ler o CSV da planilha.")
         else:
@@ -672,9 +643,9 @@ elif pagina == "Indicadores":
             arquivos = [arquivo for arquivo in arquivos if arquivo in referencias[projeto]]
         if arquivos:
             arquivo_selecionado = st.selectbox(
-                "Selecione um arquivo CSV:",
+                "Escolha um arquivo CSV",
                 arquivos,
-                format_func=lambda nome: csvs_drive.get(nome, nome),
+                format_func=lambda nome: nome_csv(nome, csvs_drive),
                 key=f"csv_indicadores_{email_usuario}",
             )
 
@@ -683,7 +654,7 @@ elif pagina == "Indicadores":
             else:
                 dados = ler_csv(arquivo_selecionado)
                 st.success(f"Arquivo carregado: {arquivo_selecionado}")
-                st.write(f"Total de registros: {len(dados)}")
+                st.write(f"Total de registros: {quantidade(len(dados))}")
                 st.dataframe(dados, width="stretch", hide_index=True)
         elif falha_drive is None:
             st.info("Nenhum CSV encontrado.")
@@ -701,56 +672,33 @@ elif pagina == "Indicadores":
 
 
 elif pagina == "Importação de conteúdos":
-    mostrar_importacao(contexto, registros)
+    arquivos = {}
+    if contexto and planilha["referencia_fonte"].startswith(PREFIXO_CSV_DRIVE):
+        arquivos = _opcoes_csv_drive()
+    mostrar_importacao(contexto, registros, arquivos)
 
 
 elif pagina == "Revisões":
     mostrar_revisoes(conteudos, email_usuario, _mostrar_csv_drive)
 
 
-elif pagina == "Exportação CSV":
-    st.subheader("Exportação de conteúdos aprovados")
-
-    aprovados = [
-        conteudo
-        for conteudo in conteudos
-        if str(
-            conteudo.get("status", "")
-        ).strip().casefold() == "aprovado"
-    ]
-
-    st.metric(
-        "Conteúdos aprovados disponíveis",
-        len(aprovados),
-    )
-
-    if aprovados:
-        df = pd.DataFrame(aprovados)
-        if contexto is not None or COLUNA_PLANILHA in df.columns:
-            df = df.reindex(columns=COLUNAS)
-
-        st.dataframe(
-            df,
-            width="stretch",
-            hide_index=True,
-        )
-
-        csv = df.to_csv(index=False).encode("utf-8-sig")
-        st.download_button(
-            "Baixar conteúdos aprovados (CSV)",
-            data=csv,
-            file_name="conteudos_aprovados.csv",
-            mime="text/csv",
-        )
-
+elif pagina == "Exportação de conteúdos":
+    csv = preparar_exportacao(conteudos, sufixo_contexto)
+    if csv is not None:
         if email_dev:
             st.info("Entre com o Google e autorize o acesso ao Drive para enviar o CSV.")
         elif not st.user.tokens.get("access"):
             _mostrar_falha_drive(ReautenticacaoDrive("Entre novamente com o Google para usar o Drive."), st.warning)
         else:
+            assinatura = sha256(csv).hexdigest()
+            chave_confirmacao = f"confirmar_drive{sufixo_contexto}_{assinatura}"
+            chave_resultado = f"resultado_envio_drive{sufixo_contexto}_{assinatura}"
+            if chave_resultado in st.session_state:
+                st.session_state.pop(chave_confirmacao, None)
+            confirmar = st.checkbox("Confirmo o envio deste CSV para Meu Drive", key=chave_confirmacao)
             botao_drive = st.empty()
-            chave_resultado = f"resultado_envio_drive{sufixo_contexto}"
-            if botao_drive.button("Enviar ao Google Drive", key=f"enviar_csv_drive{sufixo_contexto}"):
+            if botao_drive.button("Enviar ao Google Drive", key=f"enviar_csv_drive{sufixo_contexto}",
+                                  disabled=not confirmar, type="primary") and confirmar:
                 botao_drive.button("Enviando ao Google Drive…", disabled=True)
                 try:
                     link = enviar_csv_drive(csv)
@@ -770,14 +718,3 @@ elif pagina == "Exportação CSV":
                     _mostrar_falha_drive(ReautenticacaoDrive(valor), st.error)
                 else:
                     st.error(valor)
-
-    else:
-        st.info(
-            "Nenhum conteúdo aprovado disponível para exportação."
-        )
-
-if not email_dev and isinstance(falha_drive, ReautenticacaoDrive):
-    st.sidebar.caption("Salve suas alterações antes de sair. Depois, escolha Entrar com Google.")
-    st.sidebar.button(
-        "Reconectar ao Drive", key="reautenticar_google_drive", on_click=st.logout
-    )
