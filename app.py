@@ -1,5 +1,7 @@
 
+from collections.abc import Mapping
 from hashlib import sha256
+import re
 
 import pandas as pd
 import streamlit as st
@@ -37,10 +39,34 @@ st.set_page_config(
 
 
 # Autenticação Google e controle de acesso
-USUARIOS_AUTORIZADOS = {
-    "waleskapmarques@gmail.com",
-    "leonardoaucar@gmail.com",
-}
+def _normalizar_email(valor):
+    return valor.strip().lower() if isinstance(valor, str) else ""
+
+
+def _autorizado(email):
+    try:
+        acesso = st.secrets.get("acesso")
+    except Exception:
+        # Falhas ao carregar Secrets não devem revelar a configuração.
+        return False
+    if not isinstance(acesso, Mapping):
+        return False
+    usuarios = acesso.get("usuarios_autorizados")
+    if not isinstance(usuarios, list) or not usuarios:
+        return False
+
+    parte = r"[a-z0-9!#$%&'*+/=?^_{|}~-]+"
+    dominio = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    padrao = rf"{parte}(?:\.{parte})*@(?:{dominio}\.)+[a-z]{{2,63}}"
+    permitidos = set()
+    for valor in usuarios:
+        endereco = _normalizar_email(valor)
+        if (len(endereco) > 254 or len(endereco.partition("@")[0]) > 64
+                or not re.fullmatch(padrao, endereco)):
+            return False
+        permitidos.add(endereco)
+    return email in permitidos
+
 
 def _email_dev_local():
     """Retorna o e-mail de desenvolvimento se o bypass local estiver ativo.
@@ -53,7 +79,7 @@ def _email_dev_local():
     except Exception:
         return None
     if dev.get("bypass_login") is True:
-        return str(dev.get("email", "")).strip().lower() or None
+        return _normalizar_email(dev.get("email")) or None
     return None
 
 
@@ -73,22 +99,9 @@ else:
 
         st.stop()
 
-    email_usuario = st.user.get("email", "").strip().lower()
+    email_usuario = _normalizar_email(st.user.get("email"))
 
-def _acesso_temporario_hml(email):
-    """Autoriza somente a conta definida nos Secrets da HML."""
-    if email_dev or not email:
-        return False
-
-    try:
-        hml = st.secrets.get("hml", {})
-    except FileNotFoundError:
-        return False
-    email_temporario = hml.get("email_temporario", "")
-    return isinstance(email_temporario, str) and email == email_temporario.strip().lower()
-
-
-if email_usuario not in USUARIOS_AUTORIZADOS and not _acesso_temporario_hml(email_usuario):
+if not _autorizado(email_usuario):
     st.error("Sua conta Google não está autorizada a acessar este sistema.")
 
     if st.button("Sair da conta Google"):
